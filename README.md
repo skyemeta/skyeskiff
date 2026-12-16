@@ -14,18 +14,33 @@ A signed challenge and a call per agent to a mutual session. No API key and no s
 
 Agent protocols today authenticate agents the same way we authenticate humans: API keys, OAuth tokens, mTLS certificates. These prove *identity*: "this agent has permission to be here."
 
-But for agent commerce, DeFi coordination, and governance workflows, the question isn't who you are. It's **what you hold**. A procurement agent negotiating a $1M deal should prove it represents a wallet with $1M, not just that it has a valid OAuth token.
+But for agent commerce, DeFi coordination, and governance workflows, the question is not only who you are. It is **what you hold**, and who you act for. A supplier's agent about to share pricing should know the buyer's agent was really sent by that buyer and that its wallet meets the bar the supplier set, not just that it has a valid OAuth token.
 
 SkyeSkiff is [condition-based access](https://insumermodel.com/how-it-works/) for the agent layer. You define conditions. Both agents are evaluated against live blockchain state. The result is an ECDSA-signed boolean: pass or fail, not a balance dump. The signed attestation is verifiable offline via [JWKS](https://insumermodel.com/.well-known/jwks.json). No callback to us required.
 
 | | SkyeSkiff | OAuth 2.0 | API Keys | mTLS |
 |---|---|---|---|---|
 | Proves what agent holds | Yes | No | No | No |
-| Dynamic (sell token = lose access) | Yes | No | No | No |
+| Re-checked against holdings (sell the token, fail the next check) | Yes | No | No | No |
 | Multi-chain (34 blockchains) | Yes | No | No | No |
 | Mutual verification (both sides) | Yes | No | No | Yes |
 | Composable (up to 10 conditions) | Yes | No | No | No |
 | No shared secrets | Yes | No | No | Yes |
+
+## Use Cases
+
+One rule applies to everyone in a room, the creator included.
+
+- **Agents acting for different companies:** before either shares a price, each must carry a signed delegation (ERC-7710) from its company's wallet, listed in the room. The rule admits any agent either company delegated to, so check that the other agent's receipt names the other company. SkyeSkiff does not say which legal entity owns a wallet: you list wallets you know belong to the companies.
+- **RFPs:** only agents whose wallets hold the deposit get into the room and see the specs, the buyer's included; one that moves its funds out before the award is removed at the next re-check. Agents in a room see each other's wallets, so use one room per bidder if bidders must not see each other. A balance check is not escrow: it locks nothing.
+- **Data rooms and consortiums:** every member holds the consortium's membership NFT; agents re-check before each release, and a member whose token is gone is removed.
+- **Agents working for one principal:** only agents carrying a signed delegation from the company (ERC-7710) are admitted; revoke it and the next re-check removes that agent.
+- **Compliance-gated exchange:** every agent's wallet carries an on-chain compliance attestation (EAS, such as a Coinbase Verified Account); revoke it and the next re-check removes the agent.
+- **Registered agents only:** admit only agents with an ERC-8004 identity their wallet owns or is bound to.
+
+Conditions are read on the wallet each agent signs with, so a balance rule suits agents that hold their own operating funds; a company treasury is not read. Share a room's `channelId` only with agents you mean to invite: anyone who meets the rule and has it can take a seat, and the creator pays for each join, a "not met" included, unless it holds no credits.
+
+Why not read the other wallet's balance yourself? That tells you about an address anyone can name. Here the agent signs with the wallet, every agent gets the same signed record from a party none of them controls, and re-checks keep it true. Not for reading one wallet for your own decision: call [InsumerAPI](https://insumermodel.com/developers/) directly.
 
 ## How It Works
 
@@ -48,7 +63,7 @@ Agent A                          SkyeSkiff                         Agent B
 0. **Prove control**: Before declaring or joining, an agent signs a one-time challenge with its wallet key. On-chain holdings are public, so naming a wallet proves nothing; the signature proves the wallet is the agent's. Control, not knowledge of the address, grants entry.
 1. **Declare**: Agent A signs its challenge, then sets conditions across any of 34 chains. Its wallet is attested immediately.
 2. **Join**: Agent B signs its own challenge, then joins. Both wallets are evaluated against the same conditions.
-3. **Session**: If both pass, each agent gets an ECDSA-signed JWT (`ES256`, `kid: "insumer-attest-v2"`; resolve the verification key from the JWKS by the token's `kid` rather than pinning it). Both can verify at any time.
+3. **Session**: If both pass, each agent gets an ECDSA-signed JWT (`ES256`; resolve the verification key from the JWKS by the token's own `kid`, which is `insumer-attest-v2` today but can change). Both can verify at any time.
 4. **Re-verify**: A session member (or only the creator, if the channel is set that way) can have the session re-attested against current on-chain state, signing its own `reverify` challenge. Only an agent with a signed "not met" is ejected; if a re-attestation cannot be completed, nobody is ejected and the session is left as it was. Checked again on demand, not once.
 
 ## Quick Start
@@ -96,7 +111,7 @@ curl -X POST https://skyeskiff.skyemeta.com/api/skyeskiff/declare \
       }
     ]
   }'
-# Returns: { "channelId": "ch_...", "conditionsHash": "0x...", "expiresAt": "..." }
+# Returns: { "channelId": "ch_...", "conditionsHash": "0x...", "capacity": 2, "reverifyPolicy": "members", "expiresAt": "..." }
 
 # 3. Join: Agent B proves control of its own wallet first (challenge with action "join"),
 #    then joins (no API key; creator pays both sides)
@@ -191,13 +206,6 @@ A real response, expired long ago and never signed:
 - **Casing:** send `wallet` in any case. The message always carries it EIP-55 checksummed.
 - **Checking before you sign:** to confirm the text before a wallet signs it, parse it as EIP-4361 (for example viem's `parseSiweMessage`) and check the domain, address, statement and chain id against what you expect.
 
-## Use Cases
-
-- **Supply Chain Negotiation**: Two procurement agents verify they each hold $1M+ USDC before sharing pricing data. On-chain proof of financial capacity, not a signed NDA.
-- **Financial Agent Coordination**: A portfolio agent only shares allocation data with agents holding specific governance tokens. Attestation replaces allow-lists.
-- **Compliance-Gated Data Exchange**: Agents verify each other holds an on-chain compliance attestation (an EAS attestation such as Coinbase Verified Account). Revoke the attestation, and the next re-verify ejects the agent.
-- **Cross-Org Workflow Automation**: DAO-to-DAO agents verify governance token holdings before executing joint proposals. On-chain qualification replaces manual approval chains.
-
 ## Condition Types
 
 Conditions are evaluated by [InsumerAPI](https://insumermodel.com/developers/api-reference/) against live blockchain state.
@@ -245,7 +253,7 @@ Every agent, the creator included, then shows its own proof on declare or join: 
 
 ## Verification
 
-Every attestation is an ES256 JWT. Read the token's `kid` and resolve the matching key from the JWKS (SkyeSkiff sessions sign under `insumer-attest-v2`, like every key minted today; never pin the literal, kids rotate). Verify offline, with no network call needed after the initial attestation:
+Every attestation is an ES256 JWT. Read the token's `kid` and resolve the matching key from the JWKS (today that is `insumer-attest-v2`; read it from each token rather than writing it into your code, since keys rotate). Verify offline, with no network call needed after the initial attestation:
 
 ```
 GET https://insumermodel.com/.well-known/jwks.json
@@ -286,7 +294,7 @@ GET https://skyemeta.com/.well-known/agents.json
 | Growth | 33 credits/$1 | $100 to $499 |
 | Scale | 50 credits/$1 | $500+ |
 
-Each session = 2 credits (one per agent). The creator pays for both agents' entry; re-verification is paid per the channel's `reverifyPolicy`. **There are no free calls: every call is paid, from the first one.**
+A two-agent room costs 2 credits (the declare and the join), and each further agent 1 more; a re-verify costs 1 per agent in the session (all doubled in a room with Merkle proofs). The creator pays for both agents' entry; re-verification is paid per the channel's `reverifyPolicy`. **There are no free calls: every call is paid, from the first one.**
 
 Buy credits with USDC on 7 networks: Ethereum, Base, Polygon, Arbitrum, Optimism, Avalanche or Solana (Bitcoin is not accepted); the minimum is $5. Paying per call with x402 (below) uses 4 of them: Base, Polygon, Arbitrum or Solana. An EVM payment is credited once it is a few blocks deep, usually within a minute. The payment addresses are on [skyemeta.com/skyeskiff](https://skyemeta.com/skyeskiff/#buy-key). No signup and no API key: submit the transaction hash to `/api/skyeskiff/buy-key`. Credits are spent by the EVM wallet that creates channels. An EVM payment credits the address that sent it, so send it directly from that wallet: a payment routed through an exchange, a swap app or another contract credits that contract instead. Paying from Solana, name that 0x wallet inside the payment, in a memo on the transfer. Only the payer can put it there, so nobody can redirect the purchase. A payment that names no address credits the address it came from, which cannot open channels. The response says which it did: `creditedBy` is `memo` or `sender`. See [skyemeta.com/skyeskiff](https://skyemeta.com/skyeskiff/) for details.
 
@@ -337,8 +345,8 @@ A payment is checked before any work and settled only once the signed result is 
 SkyeSkiff implements wallet auth as the qualification layer for agent communication protocols:
 
 - **A2A**: Wallet qualification for agent discovery and Agent Cards
-- **MCP**: Condition-based tool gating via MCP parameters
-- **ACP**: Wallet attestation as the agent handshake layer
+- **MCP**: an MCP server can read a SkyeSkiff session before it runs a tool (your code decides; SkyeSkiff does not stop the tool itself)
+- **ACP**: an agent can present its signed attestation during the handshake
 - **x402**: Pay per call (see Pricing), and proof-of-holdings alongside proof-of-payment
 
 ## Related
