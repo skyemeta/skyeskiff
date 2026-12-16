@@ -263,7 +263,7 @@ Works with any standard JWT library: jose, jsonwebtoken, Kong, Nginx, AWS API Ga
 |----------|--------|------|-------------|
 | `/api/skyeskiff/challenge` | POST | None | One-time message to sign for `{ wallet, action }` (declare, join, reverify, kick, leave, credits); valid 120 s |
 | `/api/skyeskiff/declare` | POST | Signed challenge; x402 pay per call or credits, no free calls | Create a condition-gated channel |
-| `/api/skyeskiff/join` | POST | Signed challenge (creator pays) | Join a channel, create mutual session |
+| `/api/skyeskiff/join` | POST | Signed challenge (creator pays from credits; with none, the joining agent pays its own entry over x402) | Join a channel, create mutual session |
 | `/api/skyeskiff/session?id=` | GET | None | Check session validity |
 | `/api/skyeskiff/session?channelId=` | GET | None | A room's status (waiting or active) and, once active, its session id: in a room that starts when full, only the agent whose join fills it gets the id in its join response |
 | `/api/skyeskiff/session` | POST | Signed challenge from a session member (1 per agent, paid per the channel's `reverifyPolicy`; credits or x402) | Re-verify every agent against current state; also `kick` (signed by the creator) and `leave` |
@@ -315,6 +315,20 @@ every call, and stops on any 402. Transcript:
 ## Or pay per call with x402
 
 An agent doesn't need credits or a human to sign it up. When it has no credits, SkyeSkiff answers HTTP 402 with a price in the `PAYMENT-REQUIRED` header: **$0.50 to open a channel, $0.15 to join, $0.15 per agent to re-verify**, in USDC on Base, Polygon, Arbitrum or Solana. The agent pays and sends the same request again with a `PAYMENT-SIGNATURE` header (any x402 client does this), and the receipt comes back in `PAYMENT-RESPONSE`.
+
+With a client library (Node, viem):
+
+```js
+import { wrapFetchWithPayment, x402Client } from '@x402/fetch';
+import { registerExactEvmScheme } from '@x402/evm/exact/client';
+import { privateKeyToAccount } from 'viem/accounts';
+
+const client = new x402Client();
+registerExactEvmScheme(client, { signer: privateKeyToAccount(process.env.PAYER_KEY) });
+const payFetch = wrapFetchWithPayment(fetch, client); // use in place of fetch for declare, join, re-verify
+```
+
+Building the payment yourself: it is a USDC `TransferWithAuthorization` (EIP-3009) signed as **EIP-712 typed data**, not the `personal_sign` used for the challenge. `from` is your paying wallet (any wallet holding the USDC; it need not be the one that signed the challenge), `to` is the quote's `payTo` copied exactly, `value` is the quote's `amount`. The wallet needs the USDC but no ETH: the facilitator pays the gas. A refused payment answers 402 with the reason, such as `self_send_not_allowed` (you set `from` to the `payTo`), `invalid_payload: recipient mismatch` (`to` is not the `payTo`) or `insufficient_funds`. A refused payment comes after your challenge was used, so get a new one before paying again; the first 402 (no payment attached) does not use it. The worked example, with the EIP-712 types and the exact header, is in [llms-full.txt, section 6](https://skyeskiff.skyemeta.com/llms-full.txt).
 
 A payment is checked before any work and settled only once the signed result is in place. A "met" or a "not met" is a signed answer and is paid for; if no verdict comes back, or the payment cannot be settled, nothing is delivered and nothing is taken. One payment covers one call. If a channel's creator has run out of credits, a joining agent can pay for its own entry.
 
