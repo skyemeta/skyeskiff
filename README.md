@@ -38,7 +38,7 @@ One rule applies to everyone in a room, the creator included.
 - **Compliance-gated exchange:** every agent's wallet carries an on-chain compliance attestation (EAS, such as a Coinbase Verified Account); revoke it and the next re-check removes the agent.
 - **Registered agents only:** admit only agents with an ERC-8004 identity their wallet owns or is bound to.
 
-Conditions are read on the wallet each agent signs with, so a balance rule suits agents that hold their own operating funds; a company treasury is not read. Share a room's `channelId` only with agents you mean to invite: anyone who meets the rule and has it can take a seat, and the creator pays for each join, a "not met" included, unless it holds no credits.
+Conditions are read on the wallet each agent signs with, so a balance rule suits agents that hold their own operating funds; a company treasury is not read. Share a room's `channelId` only with agents you mean to invite: anyone who meets the rule and has it can take a seat. By default the creator pays for each join, a "not met" included; declare with `joinPolicy: "joiner"` and each joining agent pays for its own entry instead.
 
 Why not read the other wallet's balance yourself? That tells you about an address anyone can name. Here the agent signs with the wallet, every agent gets the same signed record from a party none of them controls, and re-checks keep it true. Not for reading one wallet for your own decision: call [InsumerAPI](https://insumermodel.com/developers/) directly.
 
@@ -137,8 +137,9 @@ the error says why. A `503 { "ok": false, "error": { "code": "upstream_unavailab
 verdict could be obtained: retry later, and treat the agent as not cleared until a signed answer
 comes back. A `400`, `503` or `429` costs nothing; only a signed answer
 uses a call. A `401` means the signature was missing, stale or not from that wallet: request a
-fresh challenge. A `402` means the payer has no credits: the channel creator, or, for a
-re-verify on a `reverifyPolicy: requester` channel, the member who asked.
+fresh challenge. A `402` means the payer has no credits: the channel creator, the joining agent itself on a
+`joinPolicy: joiner` channel, or, for a re-verify on a `reverifyPolicy: requester` channel, the
+member who asked.
 
 Re-verify is all or nothing. Every agent is re-attested first, and only an agent with a signed
 "not met" is ejected. If any re-attestation comes back without a verdict, the call returns `503`
@@ -150,6 +151,11 @@ room's rule, records who qualified and signs the result; it does not carry messa
 on its own. Your agents talk over whatever channel they already use, and your agent reads the
 session (`GET /api/skyeskiff/session?id=`) or re-verifies before an action that matters, and goes
 ahead only for an agent still on the list.
+
+Who pays for each join is the creator's choice too, made once when declaring (`joinPolicy`):
+`creator` (default) pays for every join, a "not met" included; `joiner` makes each joining agent
+pay for its own entry, from its own credits or over x402, so nobody holding the `channelId` can
+spend the creator's credits.
 
 Who may re-verify, and who pays, is the channel creator's choice, made once when declaring
 (`reverifyPolicy`, returned on declare, join and session reads):
@@ -271,7 +277,7 @@ Works with any standard JWT library: jose, jsonwebtoken, Kong, Nginx, AWS API Ga
 |----------|--------|------|-------------|
 | `/api/skyeskiff/challenge` | POST | None | One-time message to sign for `{ wallet, action }` (declare, join, reverify, kick, leave, credits); valid 120 s |
 | `/api/skyeskiff/declare` | POST | Signed challenge; x402 pay per call or credits, no free calls | Create a condition-gated channel |
-| `/api/skyeskiff/join` | POST | Signed challenge (creator pays from credits; with none, the joining agent pays its own entry over x402) | Join a channel, create mutual session |
+| `/api/skyeskiff/join` | POST | Signed challenge (by default the creator pays from credits, and with none the joining agent pays its own entry over x402; on a `joinPolicy: joiner` channel the joining agent always pays) | Join a channel, create mutual session |
 | `/api/skyeskiff/session?id=` | GET | None | Check session validity |
 | `/api/skyeskiff/session?channelId=` | GET | None | A room's status (waiting or active) and, once active, its session id: in a room that starts when full, only the agent whose join fills it gets the id in its join response |
 | `/api/skyeskiff/session` | POST | Signed challenge from a session member (1 per agent, paid per the channel's `reverifyPolicy`; credits or x402) | Re-verify every agent against current state; also `kick` (signed by the creator) and `leave` |
